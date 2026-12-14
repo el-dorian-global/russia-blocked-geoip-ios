@@ -6,7 +6,7 @@ on:
     - cron: "0 3,9,15,21 * * *"
   push:
     branches:
-      - master
+      - main
     paths-ignore:
       - ".gitignore"
       - "LICENSE*"
@@ -22,8 +22,6 @@ jobs:
     steps:
       - name: Checkout codebase
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
 
       - name: Checkout runetfreedom geoip
         uses: actions/checkout@v4
@@ -41,69 +39,29 @@ jobs:
           echo "TAG_NAME=$(date +%Y%m%d%H%M)" >> $GITHUB_ENV
           echo "RELEASE_NAME=$(date +%Y%m%d%H%M)" >> $GITHUB_ENV
 
-      - name: Prepare whitelist
+      - name: Prepare config and mobile CIDR whitelist
         run: |
-          curl -L https://raw.githubusercontent.com/hxehex/russia-mobile-internet-whitelist/main/ipwhitelist.txt -o geoip/ips.txt
-          wc -l geoip/ips.txt
-          echo "Downloaded whitelist..."
-          echo "Lines in whitelist:"
-          wc -l geoip/ips.txt
-          echo "First 5 lines:"
-          head -n 5 geoip/ips.txt
-
-      - name: Inject mobile whitelist
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y jq
-
           cp config.json geoip/config.json
-          cp ips.txt geoip/ips.txt
-
-          jq '.input += [{
-            "type": "text",
-            "action": "add",
-            "args": {
-              "name": "mob-whitelist",
-              "uri": "./ips.txt"
-            }
-          }] |
-          (.output[] | select(.args.wantedList != null) | .args.wantedList) += ["mob-whitelist"]' \
-          geoip/config.json > geoip/config-new.json
-
-          mv geoip/config-new.json geoip/config.json
+          curl -fsSL https://raw.githubusercontent.com/hxehex/russia-mobile-internet-whitelist/main/cidrwhitelist.txt -o geoip/cidrwhitelist.txt
+          echo "Lines in cidrwhitelist:"
+          wc -l geoip/cidrwhitelist.txt
+          head -n 5 geoip/cidrwhitelist.txt
 
       - name: Build geoip generator
         run: |
           cd geoip
           go build -o ../geoip-bin ./
 
-      - name: Build geoip databases
+      - name: Build geoip database
         run: |
           cd geoip
-          ls -lah
           ../geoip-bin convert -c config.json
+          ls -lh output/
 
-      - name: Verify mmdb files
-        run: |
-          go install github.com/maxmind/mmdbverify@latest
-          for name in ./geoip/output/*.mmdb; do
-            [ -f "$name" ] || continue
-            $(go env GOPATH)/bin/mmdbverify -file "${name}"
-          done
-
-      - name: Generate sha256 checksums
+      - name: Generate sha256 checksum
         run: |
           cd geoip/output
-          for name in *.dat *.mmdb; do
-            [ -f "$name" ] || continue
-            sha256sum "${name}" > "${name}.sha256sum"
-          done
-
-      - name: Remove temporary files
-        run: |
-          rm -f ./geoip/output/*.gz ./geoip/output/*.zip || true
-          rm -rf ./geoip/output/GeoLite2-* || true
-          rm -rf ./geoip/output/{clash,dat,mrs,nginx,srs,surge,text} || true
+          sha256sum geoip.dat > geoip.dat.sha256sum
 
       - name: Git push assets to release branch
         run: |
